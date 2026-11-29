@@ -449,7 +449,7 @@ return (new class {
                     $this->doWithdraw($headersCF, $login, $cookieFile);
 
                     // Sleep 5s sau mỗi lần faucet
-                    _sle(5);
+                    _sle(15);
                 }
 
                 if ($sessionInvalid) {
