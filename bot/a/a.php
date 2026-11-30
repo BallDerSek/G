@@ -101,7 +101,7 @@ return (new class {
 
     private function _init() {
         // [UPDATE] Random giới hạn claim mỗi account: 400 - 460 lần / lần chạy
-        $this->maxClaimsPerAccount = rand(400, 460);
+        $this->maxClaimsPerAccount = rand(500, 500);
 
         if (file_exists($this->jsonPath) && empty($this->accounts)) {
             $this->accounts = json_decode(file_get_contents($this->jsonPath), true) ?? [];
@@ -461,7 +461,7 @@ return (new class {
                     $this->doWithdraw($headersCF, $login, $cookieFile);
 
                     // [UPDATE] Sleep ngẫu nhiên 10-20s sau mỗi lần faucet (dù thành công hay thất bại)
-                    $randSleep = rand(10, 20);
+                    $randSleep = rand(10, 13);
                     Logger::X('info', "Nghỉ {$randSleep}s trước khi claim tiếp...");
                     _sle($randSleep);
                 }
