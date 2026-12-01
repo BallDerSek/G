@@ -23,7 +23,7 @@ return (new class {
     private string $xevilMethod = 'teaserfast'; 
 
     private array $allowedWithdrawMethods = [1, 3, 4, 5, 6, 7, 8];
-    private int $minWithdraw = 1000; 
+    private int $minWithdraw = 4000; 
 
     // 0 = Rút không giới hạn số lần
     private int $maxWithdrawsPerAccount = 0; 
@@ -461,7 +461,7 @@ return (new class {
                     $this->doWithdraw($headersCF, $login, $cookieFile);
 
                     // [UPDATE] Sleep ngẫu nhiên 10-20s sau mỗi lần faucet (dù thành công hay thất bại)
-                    $randSleep = rand(15, 25);
+                    $randSleep = rand(10, 11);
                     Logger::X('info', "Nghỉ {$randSleep}s trước khi claim tiếp...");
                     _sle($randSleep);
                 }
