@@ -461,7 +461,7 @@ return (new class {
                     $this->doWithdraw($headersCF, $login, $cookieFile);
 
                     // [UPDATE] Sleep ngẫu nhiên 10-20s sau mỗi lần faucet (dù thành công hay thất bại)
-                    $randSleep = rand(10, 13);
+                    $randSleep = rand(15, 25);
                     Logger::X('info', "Nghỉ {$randSleep}s trước khi claim tiếp...");
                     _sle($randSleep);
                 }
