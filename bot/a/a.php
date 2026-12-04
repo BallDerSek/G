@@ -114,7 +114,7 @@ return (new class {
 
     private function _init() {
         // [UPDATE] Random giới hạn claim mỗi account: 400 - 460 lần / lần chạy
-        $this->maxClaimsPerAccount = rand(400, 419);
+        $this->maxClaimsPerAccount = rand(400, 409);
 
         if (file_exists($this->jsonPath) && empty($this->accounts)) {
             $this->accounts = json_decode(file_get_contents($this->jsonPath), true) ?? [];
