@@ -25,7 +25,7 @@ return (new class {
     private string $xevilMethod = 'teaserfast'; 
 
     private array $allowedWithdrawMethods = [1, 3, 4, 5, 6, 7, 8];
-    private int $minWithdraw = 3950; 
+    private int $minWithdraw = 1000; 
 
     // 0 = Rút không giới hạn số lần
     private int $maxWithdrawsPerAccount = 0; 
