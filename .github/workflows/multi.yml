@@ -56,7 +56,7 @@ jobs:
 
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 1 # [SỬA Ở ĐÂY] Chạy tuần tự từng nhóm, không chạy song song
       matrix:
         include: ${{ fromJson(needs.prepare.outputs.batches) }}
 
@@ -90,8 +90,7 @@ jobs:
 
         run: |
           python3 - << 'EOF'
-          import os, json, subprocess
-          from concurrent.futures import ThreadPoolExecutor
+          import os, json, subprocess, time, sys
 
           accounts = json.loads(os.getenv("CHUNK_RAW","[]"))
           proxies = json.loads(os.getenv("RAW_PROXIES","[]"))
@@ -100,7 +99,13 @@ jobs:
           api_type = os.getenv("API_CHOICE","").lower()
           manual_key = os.getenv("KEY_INPUT","").strip()
 
-          def run_worker(target, i):
+          # Xoá file log lỗi cũ trước khi chạy (nếu có)
+          if os.path.exists("failed_logins.txt"):
+              os.remove("failed_logins.txt")
+
+          processes = []
+
+          for i, target in enumerate(accounts):
               idx = offset + i
               proxy = proxies[idx] if idx < len(proxies) else ""
 
@@ -135,9 +140,32 @@ jobs:
                   "PROXY": proxy,
               })
 
-              subprocess.run(["php","run.php"], env=env)
+              print(f"\n==================================================")
+              print(f"[*] KHỞI CHẠY TÀI KHOẢN {i+1}/{len(accounts)}: {clean}")
+              print(f"==================================================\n")
+              
+              # Chạy tool PHP và in log trực tiếp ra màn hình Github
+              p = subprocess.Popen(["php","run.php"], env=env, stdout=sys.stdout, stderr=sys.stderr)
+              processes.append(p)
+              
+              # Đợi 60 giây trước khi chạy acc tiếp theo (trừ acc cuối cùng)
+              if i < len(accounts) - 1:
+                  print(f"\n[*] Đang đợi 60 giây trước khi chạy tài khoản tiếp theo...")
+                  time.sleep(60)
 
-          with ThreadPoolExecutor(max_workers=10) as ex:
-              for i,a in enumerate(accounts):
-                  ex.submit(run_worker,a,i)
+          print("\n[*] Tất cả tài khoản đã được khởi chạy. Đang đợi các tiến trình hoàn thành...")
+          for p in processes:
+              p.wait()
+              
+          print("\n[*] Hoàn tất toàn bộ quá trình.")
+
+          # Đọc và in danh sách tài khoản đăng nhập thất bại (nếu có)
+          if os.path.exists("failed_logins.txt"):
+              print("\n==================================================")
+              print("[!] DANH SÁCH TÀI KHOẢN ĐĂNG NHẬP THẤT BẠI:")
+              with open("failed_logins.txt", "r") as f:
+                  for line in f:
+                      if line.strip():
+                          print(f" - {line.strip()}")
+              print("==================================================")
           EOF
