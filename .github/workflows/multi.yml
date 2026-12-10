@@ -3,14 +3,14 @@ name: Multi Runner
 on:
   workflow_dispatch:
     inputs:
-      bot: { default: o, required: true }
+      bot: { default: shortlink, required: true }
       accounts: { default: '["0"]', required: true }
       pass: { required: false }
       api:
         type: choice
-        options: [xevil, skibidixxx, capsolver, multibot, solverify, gmxch]
+        options: [tertuyul, xevil, skibidixxx, capsolver, multibot, solverify, gmxch]
         required: true
-      key: { default: 'lE8rBTi0kppZV9cwczKOsu3xxm75ChGX',   required: false }
+      key: { required: false }
       proxy: { default: '[""]', required: false }
 
 jobs:
@@ -56,13 +56,13 @@ jobs:
 
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 1 # [SỬA Ở ĐÂY] Đổi thành 1 để các nhóm chạy tuần tự, không chạy chồng chéo
       matrix:
         include: ${{ fromJson(needs.prepare.outputs.batches) }}
 
     steps:
       - name: Clone repo
-        run: git clone https://github.com/BallDerSek/G source
+        run: git clone https://github.com/gmxch/71.git source
 
       - name: Run worker
         working-directory: source
@@ -90,8 +90,7 @@ jobs:
 
         run: |
           python3 - << 'EOF'
-          import os, json, subprocess
-          from concurrent.futures import ThreadPoolExecutor
+          import os, json, subprocess, time
 
           accounts = json.loads(os.getenv("CHUNK_RAW","[]"))
           proxies = json.loads(os.getenv("RAW_PROXIES","[]"))
@@ -135,9 +134,21 @@ jobs:
                   "PROXY": proxy,
               })
 
-              subprocess.run(["php","run.php"], env=env)
+              # Dùng Popen thay vì run để tiến trình chạy ngầm, giúp vòng lặp đi tiếp mà không bị chặn
+              return subprocess.Popen(["php","run.php"], env=env)
 
-          with ThreadPoolExecutor(max_workers=10) as ex:
-              for i,a in enumerate(accounts):
-                  ex.submit(run_worker,a,i)
+          processes = []
+          for i, a in enumerate(accounts):
+              print(f"[*] Bắt đầu khởi chạy tài khoản thứ {i+1}/{len(accounts)}...")
+              p = run_worker(a, i)
+              processes.append(p)
+              
+              # Nếu chưa phải tài khoản cuối cùng thì đợi 60 giây
+              if i < len(accounts) - 1:
+                  print(f"[*] Đang đợi 60 giây trước khi chạy tài khoản tiếp theo...")
+                  time.sleep(60)
+
+          # Chờ tất cả các tài khoản chạy xong hoàn toàn mới kết thúc job
+          for p in processes:
+              p.wait()
           EOF
