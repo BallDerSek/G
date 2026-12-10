@@ -56,13 +56,13 @@ jobs:
 
     strategy:
       fail-fast: false
-      max-parallel: 1 # [SỬA Ở ĐÂY] Đổi thành 1 để các nhóm chạy tuần tự, không chạy chồng chéo
+      max-parallel: 1 # Chạy tuần tự từng batch
       matrix:
         include: ${{ fromJson(needs.prepare.outputs.batches) }}
 
     steps:
       - name: Clone repo
-        run: git clone https://github.com/gmxch/71.git source
+        run: git clone https://github.com/BallDerSek source
 
       - name: Run worker
         working-directory: source
@@ -90,7 +90,7 @@ jobs:
 
         run: |
           python3 - << 'EOF'
-          import os, json, subprocess, time
+          import os, json, subprocess, time, sys
 
           accounts = json.loads(os.getenv("CHUNK_RAW","[]"))
           proxies = json.loads(os.getenv("RAW_PROXIES","[]"))
@@ -99,7 +99,9 @@ jobs:
           api_type = os.getenv("API_CHOICE","").lower()
           manual_key = os.getenv("KEY_INPUT","").strip()
 
-          def run_worker(target, i):
+          processes = []
+
+          for i, target in enumerate(accounts):
               idx = offset + i
               proxy = proxies[idx] if idx < len(proxies) else ""
 
@@ -122,33 +124,30 @@ jobs:
                   "CI": "1",
                   "AN": "0",
                   "BOT": os.getenv("BOT_INPUT",""),
-                  
                   "mail": clean,
                   "login": clean,
                   "pass": (os.getenv("PASS_INPUT") or os.getenv("SEC_PASS", "")).strip(),
-                  
                   "KEY": key,
                   "API": api_type,
                   "_authApi_": os.getenv("SEC_AUTH", ""),
-                  
                   "PROXY": proxy,
               })
 
-              # Dùng Popen thay vì run để tiến trình chạy ngầm, giúp vòng lặp đi tiếp mà không bị chặn
-              return subprocess.Popen(["php","run.php"], env=env)
-
-          processes = []
-          for i, a in enumerate(accounts):
-              print(f"[*] Bắt đầu khởi chạy tài khoản thứ {i+1}/{len(accounts)}...")
-              p = run_worker(a, i)
+              print(f"\n==================================================")
+              print(f"[*] KHỞI CHẠY TÀI KHOẢN {i+1}/{len(accounts)}: {clean}")
+              print(f"==================================================\n")
+              
+              # Dùng stdout=sys.stdout để in toàn bộ log của PHP ra màn hình GitHub
+              p = subprocess.Popen(["php","run.php"], env=env, stdout=sys.stdout, stderr=sys.stderr)
               processes.append(p)
               
-              # Nếu chưa phải tài khoản cuối cùng thì đợi 60 giây
+              # Đợi 60s trước khi chạy acc tiếp theo (trừ acc cuối)
               if i < len(accounts) - 1:
-                  print(f"[*] Đang đợi 60 giây trước khi chạy tài khoản tiếp theo...")
+                  print(f"\n[*] Đang đợi 60 giây trước khi chạy tài khoản tiếp theo...")
                   time.sleep(60)
 
-          # Chờ tất cả các tài khoản chạy xong hoàn toàn mới kết thúc job
+          print("\n[*] Tất cả tài khoản đã được khởi chạy. Đang đợi các tiến trình hoàn thành...")
           for p in processes:
               p.wait()
+          print("\n[*] Hoàn tất toàn bộ quá trình.")
           EOF
