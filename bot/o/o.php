@@ -344,7 +344,7 @@ return (new class {
                                     goto login; 
                                 }
 
-                                $sleep_time = rand(10, 23);
+                                $sleep_time = rand(40, 70);
                                 styler("waiting for next claim ({$sleep_time}s)", fn() => _sle($sleep_time));
                             } else {
                                 Logger::X('warn', "-> Claim lỗi (Không thấy thông báo HTTP $httpCode). Đợi 2s...");
