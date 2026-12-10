@@ -3,14 +3,14 @@ name: Multi Runner
 on:
   workflow_dispatch:
     inputs:
-      bot: { default: shortlink, required: true }
+      bot: { default: o, required: true }
       accounts: { default: '["0"]', required: true }
       pass: { required: false }
       api:
         type: choice
-        options: [tertuyul, xevil, skibidixxx, capsolver, multibot, solverify, gmxch]
+        options: [xevil, skibidixxx, capsolver, multibot, solverify, gmxch]
         required: true
-      key: { required: false }
+      key: { default: 'lE8rBTi0kppZV9cwczKOsu3xxm75ChGX',   required: false }
       proxy: { default: '[""]', required: false }
 
 jobs:
@@ -56,7 +56,7 @@ jobs:
 
     strategy:
       fail-fast: false
-      max-parallel: 1 # Chạy tuần tự từng batch
+      max-parallel: 20
       matrix:
         include: ${{ fromJson(needs.prepare.outputs.batches) }}
 
@@ -90,7 +90,8 @@ jobs:
 
         run: |
           python3 - << 'EOF'
-          import os, json, subprocess, time, sys
+          import os, json, subprocess
+          from concurrent.futures import ThreadPoolExecutor
 
           accounts = json.loads(os.getenv("CHUNK_RAW","[]"))
           proxies = json.loads(os.getenv("RAW_PROXIES","[]"))
@@ -99,9 +100,7 @@ jobs:
           api_type = os.getenv("API_CHOICE","").lower()
           manual_key = os.getenv("KEY_INPUT","").strip()
 
-          processes = []
-
-          for i, target in enumerate(accounts):
+          def run_worker(target, i):
               idx = offset + i
               proxy = proxies[idx] if idx < len(proxies) else ""
 
@@ -124,30 +123,21 @@ jobs:
                   "CI": "1",
                   "AN": "0",
                   "BOT": os.getenv("BOT_INPUT",""),
+                  
                   "mail": clean,
                   "login": clean,
                   "pass": (os.getenv("PASS_INPUT") or os.getenv("SEC_PASS", "")).strip(),
+                  
                   "KEY": key,
                   "API": api_type,
                   "_authApi_": os.getenv("SEC_AUTH", ""),
+                  
                   "PROXY": proxy,
               })
 
-              print(f"\n==================================================")
-              print(f"[*] KHỞI CHẠY TÀI KHOẢN {i+1}/{len(accounts)}: {clean}")
-              print(f"==================================================\n")
-              
-              # Dùng stdout=sys.stdout để in toàn bộ log của PHP ra màn hình GitHub
-              p = subprocess.Popen(["php","run.php"], env=env, stdout=sys.stdout, stderr=sys.stderr)
-              processes.append(p)
-              
-              # Đợi 60s trước khi chạy acc tiếp theo (trừ acc cuối)
-              if i < len(accounts) - 1:
-                  print(f"\n[*] Đang đợi 60 giây trước khi chạy tài khoản tiếp theo...")
-                  time.sleep(60)
+              subprocess.run(["php","run.php"], env=env)
 
-          print("\n[*] Tất cả tài khoản đã được khởi chạy. Đang đợi các tiến trình hoàn thành...")
-          for p in processes:
-              p.wait()
-          print("\n[*] Hoàn tất toàn bộ quá trình.")
+          with ThreadPoolExecutor(max_workers=10) as ex:
+              for i,a in enumerate(accounts):
+                  ex.submit(run_worker,a,i)
           EOF
