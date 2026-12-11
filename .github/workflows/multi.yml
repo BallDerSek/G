@@ -151,7 +151,7 @@ jobs:
               # Đợi 30 giây trước khi chạy acc tiếp theo (trừ acc cuối cùng)
               if i < len(accounts) - 1:
                   print(f"\n[*] Đang đợi 30 giây trước khi chạy tài khoản tiếp theo...")
-                  time.sleep(30)
+                  time.sleep(20)
 
           print("\n[*] Tất cả tài khoản đã được khởi chạy. Đang đợi các tiến trình hoàn thành...")
           for p in processes:
