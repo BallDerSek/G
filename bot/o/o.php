@@ -458,7 +458,7 @@ return (new class {
                 }
 
                 // [MỚI] Sleep 45 phút rồi kiểm tra lại YouTube — KHÔNG đăng nhập lại, KHÔNG die
-                $waitMin = 45;
+                $waitMin = 33;
                 echo "\n" . FGd['YLW'] . " [SLEEP] Đợi {$waitMin} phút trước khi kiểm tra lại task YouTube..." . RSET . "\n";
                 for ($i = $waitMin; $i > 0; $i--) {
                     echo "\r" . FGd['CYN'] . " [SLEEP] Còn {$i} phút..." . str_repeat(" ", 20) . RSET;
@@ -466,7 +466,7 @@ return (new class {
                 }
                 echo "\r" . str_repeat(" ", 80) . "\r";
                 echo FGd['GRN'] . " [SLEEP] Đã hết thời gian chờ. Kiểm tra lại task YouTube..." . RSET . "\n";
-                _sle(2);
+                _sle(1);
 
                 // while (true) tự quay lại executeAllYouTubeTasks() với cookie cũ
             }
