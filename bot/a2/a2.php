@@ -29,8 +29,8 @@ return (new class {
     private int $claim_wait_max = 85;
     
     // ========= RÚT TIỀN THEO THỜI GIAN (20 - 75 PHÚT) =========
-    private int $withdraw_time_min = 20;
-    private int $withdraw_time_max = 120;
+    private int $withdraw_time_min = 2;
+    private int $withdraw_time_max = 2;
     private int $next_withdraw_time = 0;
     private int $withdraw_max = 5000;
     
