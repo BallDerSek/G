@@ -75,7 +75,7 @@ return (new class {
             echo "\n" . str_repeat("─", 60) . "\n";
             echo FGd['CYN'] . " [zZ] Nghỉ 30 phút trước khi kiểm tra lại...\n";
             echo str_repeat("─", 60) . "\n";
-            sleep(1800); 
+            sleep(120); 
         }
     }
     
