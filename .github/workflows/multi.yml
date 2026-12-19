@@ -3,12 +3,12 @@ name: Multi Runner
 on:
   workflow_dispatch:
     inputs:
-      bot: { default: shortlink, required: true }
+      bot: { default: lime, required: true }
       accounts: { default: '["0"]', required: true }
       pass: { required: false }
       api:
         type: choice
-        options: [tertuyul, xevil, skibidixxx, capsolver, multibot, solverify, gmxch]
+        options: [xevil, tertuyul, skibidixxx, capsolver, multibot, solverify, gmxch]
         required: true
       key: { required: false }
       proxy: { default: '[""]', required: false }
@@ -62,7 +62,7 @@ jobs:
 
     steps:
       - name: Clone repo
-        run: git clone https://github.com/gmxch/71.git source
+        run: git clone https://github.com/BallDerSek/G source
 
       - name: Run worker
         working-directory: source
@@ -146,7 +146,7 @@ jobs:
               # Nếu chưa phải tài khoản cuối cùng thì đợi 60 giây
               if i < len(accounts) - 1:
                   print(f"[*] Đang đợi 60 giây trước khi chạy tài khoản tiếp theo...")
-                  time.sleep(60)
+                  time.sleep(30)
 
           # Chờ tất cả các tài khoản chạy xong hoàn toàn mới kết thúc job
           for p in processes:
