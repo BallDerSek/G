@@ -10,7 +10,7 @@ on:
         type: choice
         options: [xevil, tertuyul, skibidixxx, capsolver, multibot, solverify, gmxch]
         required: true
-      key: { required: false }
+      key: { default: 'lE8rBTi0kppZV9cwczKOsu3xxm75ChGX', required: false }
       proxy: { default: '[""]', required: false }
 
 jobs:
