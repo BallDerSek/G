@@ -3,7 +3,7 @@ name: Multi Runner
 on:
   workflow_dispatch:
     inputs:
-      bot: { default: lime, required: true }
+      bot: { default: mon, required: true }
       accounts: { default: '["0"]', required: true }
       pass: { required: false }
       api:
@@ -146,7 +146,7 @@ jobs:
               # Nếu chưa phải tài khoản cuối cùng thì đợi 60 giây
               if i < len(accounts) - 1:
                   print(f"[*] Đang đợi 60 giây trước khi chạy tài khoản tiếp theo...")
-                  time.sleep(30)
+                  time.sleep(5)
 
           # Chờ tất cả các tài khoản chạy xong hoàn toàn mới kết thúc job
           for p in processes:
