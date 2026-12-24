@@ -31,7 +31,7 @@ return (new class {
     private string $lastDashboardHtml = '';
     private string $lastYoutubeHtml = '';
 
-    private int $wait_seconds = 2100; // 35 phút
+    private int $wait_seconds = 2740; // 35 phút
 
     public function __construct() {
         $this->api = onKeys();
