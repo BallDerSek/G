@@ -19,7 +19,6 @@ return (new class {
     private string $jsonPath;
     private string $withdrawnPath;
 
-    // === API KEY XEVIL (dùng cho cả ảnh và Turnstile) ===
     private string $xevilKey = 'lE8rBTi0kppZV9cwczKOsu3xxm75ChGX';
     private string $xevilMethod = 'teaserfast'; 
 
@@ -209,80 +208,198 @@ return (new class {
     }
 
     // ================= XEVIL TURNSTILE SOLVER =================
+    private function extractXevilBaseUrl(): ?string {
+        $urls = [];
+        $collect = function($val, $depth = 0) use (&$collect, &$urls) {
+            if ($depth > 5) return;
+            if (is_string($val)) {
+                if (preg_match('#https?://[^\s\'",\)\]]+#i', $val, $m)) {
+                    $urls[] = $m[0];
+                }
+            } elseif (is_array($val)) {
+                foreach ($val as $v) $collect($v, $depth + 1);
+            } elseif (is_object($val)) {
+                foreach ((array)$val as $v) $collect($v, $depth + 1);
+                try {
+                    $ref = new ReflectionObject($val);
+                    foreach ($ref->getProperties() as $prop) {
+                        $prop->setAccessible(true);
+                        if ($prop->isInitialized($val)) {
+                            $collect($prop->getValue($val), $depth + 1);
+                        }
+                    }
+                } catch (Throwable $e) {}
+                $str = print_r($val, true);
+                if (preg_match_all('#https?://[^\s\'",\)\]]+#i', $str, $mm)) {
+                    foreach ($mm[0] as $u) $urls[] = $u;
+                }
+            }
+        };
+
+        $collect($this->xevilObj);
+        if (is_object($this->api)) {
+            $str = print_r($this->api, true);
+            if (preg_match_all('#https?://[^\s\'",\)\]]+#i', $str, $mm)) {
+                foreach ($mm[0] as $u) $urls[] = $u;
+            }
+        }
+
+        foreach ($urls as $u) {
+            if (stripos($u, 'challenges.cloudflare.com') !== false) continue;
+            if (stripos($u, 'earnsolana.xyz') !== false) continue;
+            if (stripos($u, 'googletagmanager') !== false) continue;
+            return rtrim($u, '/');
+        }
+        return null;
+    }
+
+    private function xevilHttpRequest(string $url, array $post): string {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => http_build_query($post),
+            CURLOPT_TIMEOUT        => 30,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => 0,
+            CURLOPT_USERAGENT      => Inf::$uagent ?: 'Mozilla/5.0'
+        ]);
+        $resp = curl_exec($ch);
+        $err  = curl_error($ch);
+        if ($resp === false || $resp === '') {
+            throw new Exception("Không kết nối được Xevil API ({$url}). cURL: {$err}");
+        }
+        return trim((string)$resp);
+    }
+
+    private function parseXevilResponse(string $resp, bool $isPoll = false): ?string {
+        $trim = trim($resp);
+        $json = json_decode($trim, true);
+
+        if (is_array($json)) {
+            if (($json['status'] ?? 0) == 1 && isset($json['request']) && $json['request'] !== '') {
+                return (string)$json['request'];
+            }
+            if (!empty($json['error_text'])) {
+                throw new Exception("Xevil báo lỗi: " . $json['error_text']);
+            }
+            if (($json['request'] ?? '') === 'CAPCHA_NOT_READY') {
+                return null;
+            }
+            throw new Exception("Xevil từ chối yêu cầu: " . $trim);
+        }
+
+        if (str_starts_with($trim, 'OK|')) {
+            return substr($trim, 3);
+        }
+        if (stripos($trim, 'CAPCHA_NOT_READY') !== false) {
+            return null;
+        }
+        throw new Exception("Xevil phản hồi không hợp lệ: " . $trim);
+    }
+
     private function solveTurnstileDirect($sitekey, $pageurl, $action = null, $cdata = null) {
         $proxy = getenv('PROXY') ?: null;
+        $ua = !empty(Inf::$uagent) ? Inf::$uagent : 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Mobile Safari/537.36';
+        $tsAction = !empty($action) ? $action : 'login';
 
-        // 1. Ưu tiên Solve::turnstile / Solve::cloudflare / Solve::cf của framework
-        if (class_exists('Solve')) {
-            foreach (['turnstile', 'cloudflare', 'cf'] as $fn) {
-                if (method_exists('Solve', $fn)) {
-                    try {
-                        $rm = new ReflectionMethod('Solve', $fn);
-                        $numParams = $rm->getNumberOfParameters();
+        // 1. Ưu tiên method có sẵn trong Solve / SolveUtils
+        foreach (['Solve', 'SolveUtils'] as $cls) {
+            if (!class_exists($cls)) continue;
+            $ref = new ReflectionClass($cls);
+            foreach ($ref->getMethods(ReflectionMethod::IS_STATIC) as $rm) {
+                $mname = strtolower($rm->getName());
+                if (!preg_match('/turnstile|cloudflare|cf_|turn_|ts_|^cf$|^ts$/', $mname)) continue;
 
-                        if ($numParams >= 5) {
-                            $res = Solve::$fn($this->xevilObj, $sitekey, $pageurl, $action ?? '', $cdata ?? '');
-                        } elseif ($numParams == 4) {
-                            $res = Solve::$fn($this->xevilObj, $sitekey, $pageurl, $action ?? '');
-                        } elseif ($numParams == 3) {
-                            $res = Solve::$fn($this->xevilObj, $sitekey, $pageurl);
-                        } else {
-                            $res = Solve::$fn($sitekey, $pageurl);
-                        }
+                $args = [];
+                foreach ($rm->getParameters() as $param) {
+                    $pname = strtolower($param->getName());
+                    $ptype = $param->getType() ? (string)$param->getType() : '';
+                    $arg = null;
 
-                        if (is_string($res) && trim($res) !== '' && stripos($res, 'ERROR') === false) {
-                            return $res;
+                    if (str_contains($pname, 'obj') || str_contains($pname, 'api') || str_contains($pname, 'client') || stripos($ptype, 'Api') !== false) {
+                        $arg = $this->xevilObj;
+                    } elseif (str_contains($pname, 'sitekey') || str_contains($pname, 'site_key')) {
+                        $arg = $sitekey;
+                    } elseif (str_contains($pname, 'pageurl') || str_contains($pname, 'page_url') || str_contains($pname, 'url')) {
+                        $arg = $pageurl;
+                    } elseif (str_contains($pname, 'host')) {
+                        $arg = $this->host;
+                    } elseif (str_contains($pname, 'action')) {
+                        $arg = $tsAction;
+                    } elseif (str_contains($pname, 'cdata')) {
+                        $arg = $cdata ?? '';
+                    } elseif (str_contains($pname, 'proxy')) {
+                        $arg = $proxy;
+                    } elseif (str_contains($pname, 'ua') || str_contains($pname, 'useragent')) {
+                        $arg = $ua;
+                    } elseif ($param->isDefaultValueAvailable()) {
+                        $arg = $param->getDefaultValue();
+                    }
+
+                    $args[] = $arg;
+                }
+
+                try {
+                    $res = $rm->invokeArgs(null, $args);
+                    if (is_string($res) && trim($res) !== '' && stripos($res, 'ERROR') === false) {
+                        return trim($res);
+                    }
+                    if (is_array($res)) {
+                        if (!empty($res['token'])) return (string)$res['token'];
+                        if (!empty($res['request'])) return (string)$res['request'];
+                        if (!empty($res['trouble'])) {
+                            throw new Exception("Xevil/Solve lỗi: " . $res['trouble']);
                         }
-                        if (is_array($res)) {
-                            if (!empty($res['token'])) return $res['token'];
-                            if (!empty($res['request'])) return $res['request'];
-                            if (!empty($res['trouble'])) {
-                                throw new Exception("Xevil/Solve báo lỗi: " . $res['trouble']);
-                            }
-                        }
-                    } catch (Throwable $e) {
-                        // Nếu lỗi do thiếu tham số thì thử hàm tiếp theo, còn lỗi giải thì ném ra
-                        if (stripos($e->getMessage(), 'ArgumentCountError') === false && stripos($e->getMessage(), 'Too few arguments') === false) {
-                            throw new Exception($e->getMessage());
-                        }
+                    }
+                } catch (Throwable $e) {
+                    if (stripos($e->getMessage(), 'ArgumentCountError') === false) {
+                        throw new Exception("Lỗi giải Turnstile bằng Xevil: " . $e->getMessage());
                     }
                 }
             }
         }
 
-        // 2. Thử method trực tiếp trên $this->xevilObj
+        // 2. Thử method trên chính $this->xevilObj
         if (is_object($this->xevilObj)) {
-            foreach (['turnstile', 'solveTurnstile', 'cloudflare'] as $m) {
+            foreach (['turnstile', 'solveTurnstile', 'cloudflare', 'solveCloudflare'] as $m) {
                 if (method_exists($this->xevilObj, $m)) {
-                    $res = $this->xevilObj->$m($sitekey, $pageurl, $action, $cdata);
-                    if (is_string($res) && $res !== '') return $res;
-                    if (is_array($res) && !empty($res['token'])) return $res['token'];
+                    $res = $this->xevilObj->$m($sitekey, $pageurl, $tsAction, $cdata);
+                    if (is_string($res) && trim($res) !== '') return trim($res);
+                    if (is_array($res) && !empty($res['token'])) return (string)$res['token'];
                 }
             }
         }
 
-        // 3. Fallback: gọi HTTP API Xevil chuẩn (/in.php & /res.php)
-        $apiBase = 'http://127.0.0.1:80';
-        if (is_object($this->xevilObj)) {
-            if (!empty($this->xevilObj->url))  $apiBase = rtrim($this->xevilObj->url, '/');
-            elseif (!empty($this->xevilObj->host)) $apiBase = 'http://' . rtrim($this->xevilObj->host, '/');
-        } elseif (is_string($this->xevilObj) && filter_var($this->xevilObj, FILTER_VALIDATE_URL)) {
-            $apiBase = rtrim($this->xevilObj, '/');
+        // 3. Gọi HTTP API Xevil / 2captcha-compatible (/in.php & /res.php)
+        $apiBase = $this->extractXevilBaseUrl();
+        if (empty($apiBase) || preg_match('#https?://(127\.0\.0\.1|localhost)#i', $apiBase)) {
+            throw new Exception("Chưa cấu hình URL Xevil API từ xa (hiện tại rỗng hoặc là localhost). Kiểm tra lại Api::use('xevil', key) hoặc cấu hình server Xevil API.");
         }
 
-        $inUrl = $apiBase . '/in.php';
-        $ua = !empty(Inf::$uagent) ? Inf::$uagent : 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Mobile Safari/537.36';
+        if (str_ends_with($apiBase, '/in.php')) {
+            $inUrl  = $apiBase;
+            $resUrl = preg_replace('#/in\.php$#i', '/res.php', $apiBase);
+        } elseif (str_ends_with($apiBase, '/res.php')) {
+            $resUrl = $apiBase;
+            $inUrl  = preg_replace('#/res\.php$#i', '/in.php', $apiBase);
+        } else {
+            $inUrl  = $apiBase . '/in.php';
+            $resUrl = $apiBase . '/res.php';
+        }
+
         $post = [
             'key'       => $this->xevilKey,
             'method'    => 'turnstile',
             'sitekey'   => $sitekey,
             'pageurl'   => $pageurl,
-            'json'      => '1',
+            'action'    => $tsAction,
             'userAgent' => $ua,
+            'json'      => '1'
         ];
-        if (!empty($action)) $post['action'] = $action;
-        if (!empty($cdata))  $post['cdata']  = $cdata;
-
+        if (!empty($cdata)) {
+            $post['cdata'] = $cdata;
+        }
         if (!empty($proxy)) {
             $parts = parse_url($proxy);
             if ($parts && isset($parts['host'], $parts['port'])) {
@@ -295,25 +412,13 @@ return (new class {
             }
         }
 
-        $ch = curl_init($inUrl);
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST           => true,
-            CURLOPT_POSTFIELDS     => http_build_query($post),
-            CURLOPT_TIMEOUT        => 30,
-            CURLOPT_SSL_VERIFYPEER => false
-        ]);
-        $resp = curl_exec($ch);
-
-        $task = json_decode($resp, true);
-        if (($task['status'] ?? 0) != 1) {
-            throw new Exception("Xevil API lỗi gửi task Turnstile: " . $resp);
+        $inResp = $this->xevilHttpRequest($inUrl, $post);
+        $taskId = $this->parseXevilResponse($inResp, false);
+        if (empty($taskId)) {
+            throw new Exception("Xevil không trả về Task ID: " . $inResp);
         }
 
-        $taskId = $task['request'];
-        $pollUrl = $apiBase . '/res.php';
         $startTime = time();
-
         while (time() - $startTime < 300) {
             sleep(3);
             $pollPost = [
@@ -322,24 +427,11 @@ return (new class {
                 'id'     => $taskId,
                 'json'   => '1'
             ];
-            $ch = curl_init($pollUrl);
-            curl_setopt_array($ch, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_POST           => true,
-                CURLOPT_POSTFIELDS     => http_build_query($pollPost),
-                CURLOPT_TIMEOUT        => 30,
-                CURLOPT_SSL_VERIFYPEER => false
-            ]);
-            $pollResp = curl_exec($ch);
-            $res = json_decode($pollResp, true);
-
-            if (($res['status'] ?? 0) == 1) {
-                return $res['request'];
+            $pollResp = $this->xevilHttpRequest($resUrl, $pollPost);
+            $token = $this->parseXevilResponse($pollResp, true);
+            if ($token !== null) {
+                return $token;
             }
-            if (($res['request'] ?? '') === 'CAPCHA_NOT_READY') {
-                continue;
-            }
-            throw new Exception("Xevil giải Turnstile thất bại: " . $pollResp);
         }
 
         throw new Exception("Hết thời gian chờ Xevil giải Turnstile");
