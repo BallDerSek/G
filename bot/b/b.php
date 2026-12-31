@@ -88,7 +88,7 @@ return (new class {
         $b->task2('info', "Số lần rút / TK: {$wdLabel} (Multi-Withdraw)");
 
         $b->task2('info', "Max Claims/Account: {$this->maxClaimsPerAccount}");
-        $b->task2('info', "Turnstile Solver: Xevil API");
+        $b->task2('info', "Turnstile Solver: Xevil API (Login only)");
         $b->task2('info', "Đã rút: {$this->_countDoneAccounts()}/" . count($this->ctx) . " tài khoản (từ withdrawn.json)");
     }
 
@@ -248,7 +248,7 @@ return (new class {
         $this->_persistMailJson();
     }
 
-    // ================= XEVIL TURNSTILE SOLVER (chỉ dùng cho login) =================
+    // ================= XEVIL TURNSTILE SOLVER (LOGIN) =================
     private function extractXevilBaseUrl(): ?string {
         $urls = [];
         $collect = function($val, $depth = 0) use (&$collect, &$urls) {
@@ -954,7 +954,7 @@ return (new class {
                 'Referer: ' . $referer,
             ]);
 
-            // 1. GET /faucet
+            // 1. GET /faucet ban đầu
             $req = Net::X($fa, 'GET', null, Inf::$cookie, $headersFaucet, $referer, Inf::$uagent, d: true);
             if ($req === 99 || empty($req['body'])) { _sle(1); continue; }
 
@@ -983,10 +983,12 @@ return (new class {
             if ($claimNodes->length > 0) $claimToken = $claimNodes->item(0)->getAttribute('value');
 
             if (empty($csrfToken) || empty($claimToken)) {
-                return false;
+                Logger::X('warn', "[{$login}] Không tìm thấy csrf/claim_token trên /faucet.");
+                _sle(1);
+                continue;
             }
 
-            // 2. POST /faucet/verify (chưa captcha)
+            // 2. POST /faucet/verify (bước 1, chưa có captcha)
             $payloadNoCap = [
                 'csrf_token_name' => $csrfToken,
                 'claim_token'     => $claimToken
@@ -1004,21 +1006,21 @@ return (new class {
             $verifyUrl = $this->host . '/faucet/verify';
             $resNoCap = Net::X($verifyUrl, 'POST', $queryNoCap, Inf::$cookie, $headersSubmit, $fa, Inf::$uagent, d: true);
 
-            $httpCode = $resNoCap['http_code'] ?? 0;
+            $httpCode  = $resNoCap['http_code'] ?? 0;
             $bodyNoCap = $resNoCap['body'] ?? '';
 
-            // Nếu Net::X không follow redirect, follow đúng 1 lần để lấy trang /faucet sau redirect
+            // Nếu Net::X không tự follow redirect thì follow đúng 1 lần
             if (in_array($httpCode, [301,302,303,307,308])) {
                 $reqAfter = Net::X($fa, 'GET', null, Inf::$cookie, $headersFaucet, $fa, Inf::$uagent, d: true);
                 if ($reqAfter !== 99 && !empty($reqAfter['body'])) {
                     $bodyNoCap = $reqAfter['body'];
-                    $httpCode = $reqAfter['http_code'] ?? 200;
+                    $httpCode  = $reqAfter['http_code'] ?? 200;
                 }
             }
 
             $nextCount = ($this->totalClaims[$login] ?? 0) + 1;
 
-            // 3. Thành công?
+            // 3. Claim thành công luôn (không cần captcha)
             if (preg_match('/success|sent to your|claimed successfully/i', $bodyNoCap)) {
                 Logger::M($login);
                 Logger::X('ok', "fct ", false);
@@ -1027,132 +1029,159 @@ return (new class {
                 return true;
             }
 
-            // 4. Đang cooldown?
-            if (preg_match('/Wait|Next claim|timer|Available in|again in|cooldown|countdown/i', $bodyNoCap)) {
-                return false;
-            }
+            // 4. ƯU TIÊN kiểm tra captcha trước cooldown
+            $needsCaptcha = (stripos($bodyNoCap, 'Security check') !== false
+                          || stripos($bodyNoCap, 'Tap the matching') !== false
+                          || stripos($bodyNoCap, 'faucet/captcha') !== false
+                          || stripos($bodyNoCap, 'captcha') !== false
+                          || stripos($bodyNoCap, 'verification') !== false
+                          || stripos($bodyNoCap, 'Verify') !== false);
 
-            // 5. Lấy CSRF mới từ trang sau verify (KHÔNG GET /faucet lần 2!)
-            $csrfAfter = ''; $claimAfter = '';
-            $domAfter = new DOMDocument();
-            @$domAfter->loadHTML($bodyNoCap);
-            $xpathAfter = new DOMXPath($domAfter);
+            if ($needsCaptcha) {
+                // Parse csrf_token_name & claim_token mới trực tiếp từ $bodyNoCap (KHÔNG gọi thêm GET /faucet)
+                $domAfter = new DOMDocument();
+                @$domAfter->loadHTML($bodyNoCap);
+                $xpathAfter = new DOMXPath($domAfter);
 
-            $csrfN = $xpathAfter->query('//input[@name="csrf_token_name"]');
-            if ($csrfN->length > 0) $csrfAfter = $csrfN->item(0)->getAttribute('value');
+                $csrfN  = $xpathAfter->query('//input[@name="csrf_token_name"]');
+                $claimN = $xpathAfter->query('//input[@name="claim_token"]');
 
-            $claimN = $xpathAfter->query('//input[@name="claim_token"]');
-            if ($claimN->length > 0) $claimAfter = $claimN->item(0)->getAttribute('value');
+                if ($csrfN->length > 0)  $csrfToken  = $csrfN->item(0)->getAttribute('value');
+                if ($claimN->length > 0) $claimToken = $claimN->item(0)->getAttribute('value');
 
-            if (!empty($csrfAfter)) $csrfToken = $csrfAfter;
-            if (!empty($claimAfter)) $claimToken = $claimAfter;
+                // Nếu $bodyNoCap không phải HTML đầy đủ (thiếu input), lúc đó mới GET /faucet 1 lần
+                if ($csrfN->length === 0) {
+                    $reqReset = Net::X($fa, 'GET', null, Inf::$cookie, $headersFaucet, $fa, Inf::$uagent, d: true);
+                    if ($reqReset !== 99 && !empty($reqReset['body'])) {
+                        $htmlReset = $reqReset['body'];
+                        $cfReset = checkCF($fa, $this->api, $reqReset, $headersCF);
+                        if (!empty($cfReset['html'])) {
+                            $headersCF = $cfReset['head'];
+                            $htmlReset = $cfReset['html'];
+                        }
+                        $domReset = new DOMDocument();
+                        @$domReset->loadHTML($htmlReset);
+                        $xpathReset = new DOMXPath($domReset);
+                        $cNode = $xpathReset->query('//input[@name="csrf_token_name"]')->item(0);
+                        $kNode = $xpathReset->query('//input[@name="claim_token"]')->item(0);
+                        if ($cNode) $csrfToken = $cNode->getAttribute('value');
+                        if ($kNode) $claimToken = $kNode->getAttribute('value');
+                    }
+                }
 
-            // 6. Gọi /faucet/captcha (chỉ 1 lần, dùng đúng csrfToken hiện tại)
-            $captchaUrl = $this->host . '/faucet/captcha';
-            $payloadCaptcha = [
-                'csrf_token_name' => $csrfToken
-            ];
+                // 5. Gọi /faucet/captcha
+                $captchaUrl = $this->host . '/faucet/captcha';
+                $payloadCaptcha = [
+                    'csrf_token_name' => $csrfToken
+                ];
 
-            $headersCaptcha = $this->cleanHeaders((array)$headersCF, [
-                'X-Requested-With: XMLHttpRequest',
-                'Accept: application/json, text/javascript, */*; q=0.01',
-                'Content-Type: application/x-www-form-urlencoded; charset=UTF-8',
-                'Origin: ' . $this->host,
-                'Referer: ' . $fa
-            ]);
+                $headersCaptcha = $this->cleanHeaders((array)$headersCF, [
+                    'X-Requested-With: XMLHttpRequest',
+                    'Accept: application/json, text/javascript, */*; q=0.01',
+                    'Content-Type: application/x-www-form-urlencoded; charset=UTF-8',
+                    'Origin: ' . $this->host,
+                    'Referer: ' . $fa
+                ]);
 
-            $captchaRes = Net::X($captchaUrl, 'POST', http_build_query($payloadCaptcha), Inf::$cookie, $headersCaptcha, $fa, Inf::$uagent, d: true);
-            $bodyCaptcha = $captchaRes['body'] ?? '';
-            $captchaData = json_decode($bodyCaptcha, true);
+                $captchaRes = Net::X($captchaUrl, 'POST', http_build_query($payloadCaptcha), Inf::$cookie, $headersCaptcha, $fa, Inf::$uagent, d: true);
+                $bodyCaptcha = $captchaRes['body'] ?? '';
+                $captchaData = json_decode($bodyCaptcha, true);
 
-            // Nếu server báo không cần verification -> cooldown / chưa đủ điều kiện
-            if (is_array($captchaData) && isset($captchaData['ok']) && $captchaData['ok'] === false) {
-                $msg = (string)($captchaData['message'] ?? '');
-                if (stripos($msg, 'not needed') !== false || stripos($msg, 'refresh') !== false) {
+                if (is_array($captchaData) && isset($captchaData['ok']) && $captchaData['ok'] === false) {
+                    $msg = (string)($captchaData['message'] ?? 'unknown');
+                    Logger::X('warn', "[{$login}] Captcha API: {$msg}");
                     return false;
                 }
-            }
 
-            if (empty($captchaData) || empty($captchaData['img']) || empty($captchaData['label'])) {
-                $snippet = substr(preg_replace('/\s+/', ' ', strip_tags((string)$bodyCaptcha)), 0, 200);
-                Logger::X('err', "[{$login}] Không lấy được dữ liệu Captcha. Raw: {$snippet}");
-                _sle(1);
-                continue;
-            }
+                if (empty($captchaData) || empty($captchaData['img']) || empty($captchaData['label'])) {
+                    $snippet = substr(preg_replace('/\s+/', ' ', strip_tags((string)$bodyCaptcha)), 0, 200);
+                    Logger::X('err', "[{$login}] Không lấy được dữ liệu Captcha. Raw: {$snippet}");
+                    _sle(1);
+                    continue;
+                }
 
-            $base64Img    = preg_replace('#^data:image/\w+;base64,#i', '', $captchaData['img']);
-            $taskLabel    = $captchaData['label'];
-            $captchaId    = $captchaData['id'];
-            $tokens       = array_values($captchaData['tokens']);
-            $newCsrfToken = $captchaData['csrf_hash'] ?? $csrfToken;
+                $base64Img    = preg_replace('#^data:image/\w+;base64,#i', '', $captchaData['img']);
+                $taskLabel    = $captchaData['label'];
+                $captchaId    = $captchaData['id'];
+                $tokens       = array_values($captchaData['tokens']);
+                $newCsrfToken = $captchaData['csrf_hash'] ?? $csrfToken;
 
-            // 7. Giải captcha bằng Xevil (teaserfast)
-            try {
-                $solution = Solve::img($this->xevilObj, $this->host, $this->xevilMethod, $base64Img, [
-                    'ins' => $taskLabel
-                ]);
-            } catch (Exception $e) {
-                Logger::X('err', "[{$login}] Lỗi giải Captcha: " . $e->getMessage());
-                _sle(1);
-                continue;
-            }
+                // 6. Giải captcha bằng Xevil (teaserfast)
+                try {
+                    $solution = Solve::img($this->xevilObj, $this->host, $this->xevilMethod, $base64Img, [
+                        'ins' => $taskLabel
+                    ]);
+                } catch (Exception $e) {
+                    Logger::X('err', "[{$login}] Lỗi giải Captcha: " . $e->getMessage());
+                    _sle(1);
+                    continue;
+                }
 
-            if (is_array($solution)) {
-                Logger::X('err', "[{$login}] Xevil giải thất bại: " . ($solution['trouble'] ?? 'UNKNOWN'));
-                _sle(1);
-                continue;
-            }
+                if (is_array($solution)) {
+                    Logger::X('err', "[{$login}] Xevil giải thất bại: " . ($solution['trouble'] ?? 'UNKNOWN'));
+                    _sle(1);
+                    continue;
+                }
 
-            if (empty($solution) || !is_string($solution) || stripos($solution, 'ERROR') !== false) {
-                Logger::X('err', "[{$login}] Xevil không thể giải Captcha.");
-                _sle(1);
-                continue;
-            }
+                if (empty($solution) || !is_string($solution) || stripos($solution, 'ERROR') !== false) {
+                    Logger::X('err', "[{$login}] Xevil không thể giải Captcha.");
+                    _sle(1);
+                    continue;
+                }
 
-            $indices = preg_split('/[,;]/', $solution);
-            $solvedTokens = [];
-            foreach ($indices as $idx) {
-                $arrIdx = (int)trim($idx) - 1;
-                if (isset($tokens[$arrIdx])) {
-                    $solvedTokens[] = $tokens[$arrIdx];
+                $indices = preg_split('/[,;]/', $solution);
+                $solvedTokens = [];
+                foreach ($indices as $idx) {
+                    $arrIdx = (int)trim($idx) - 1;
+                    if (isset($tokens[$arrIdx])) {
+                        $solvedTokens[] = $tokens[$arrIdx];
+                    }
+                }
+
+                if (empty($solvedTokens)) {
+                    Logger::X('err', "[{$login}] Không map được vị trí Captcha.");
+                    _sle(1);
+                    continue;
+                }
+
+                // 7. Gửi verify kèm captcha
+                $finalPayload = [
+                    'csrf_token_name' => $newCsrfToken,
+                    'claim_token'     => $claimToken,
+                    'captcha_id'      => $captchaId,
+                    'captcha_sel'     => $solvedTokens
+                ];
+                $queryFinal = http_build_query($finalPayload);
+
+                $finalRes = Net::X($verifyUrl, 'POST', $queryFinal, Inf::$cookie, $headersSubmit, $fa, Inf::$uagent, d: true);
+                $finalCode = $finalRes['http_code'] ?? 0;
+                $finalBody = $finalRes['body'] ?? '';
+
+                if (in_array($finalCode, [301,302,303,307,308])) {
+                    $reqFinal = Net::X($fa, 'GET', null, Inf::$cookie, $headersFaucet, $fa, Inf::$uagent, d: true);
+                    if ($reqFinal !== 99 && !empty($reqFinal['body'])) {
+                        $finalBody = $reqFinal['body'];
+                        $finalCode = $reqFinal['http_code'] ?? 200;
+                    }
+                }
+
+                if (preg_match('/success|sent to your|claimed successfully/i', $finalBody) || in_array($finalCode, [302, 303])) {
+                    Logger::M($login);
+                    Logger::X('ok', "fct ", false);
+                    Logger::G(false, "Claim OK ({$nextCount}/{$this->maxClaimsPerAccount})");
+                    $this->saveCookieToJson($login, $cookieFile);
+                    return true;
+                } else {
+                    Logger::X('err', "[{$login}] Claim với Captcha thất bại. HTTP: {$finalCode}");
+                    _sle(1);
                 }
             }
-
-            if (empty($solvedTokens)) {
-                Logger::X('err', "[{$login}] Không map được vị trí Captcha.");
-                _sle(1);
-                continue;
+            // 8. Nếu KHÔNG cần captcha -> kiểm tra cooldown gốc
+            elseif (stripos($bodyNoCap, 'Wait') !== false || stripos($bodyNoCap, 'Next claim') !== false || stripos($bodyNoCap, 'timer') !== false) {
+                return false;
             }
-
-            // 8. Gửi verify kèm captcha
-            $finalPayload = [
-                'csrf_token_name' => $newCsrfToken,
-                'claim_token'     => $claimToken,
-                'captcha_id'      => $captchaId,
-                'captcha_sel'     => $solvedTokens
-            ];
-            $queryFinal = http_build_query($finalPayload);
-
-            $finalRes = Net::X($verifyUrl, 'POST', $queryFinal, Inf::$cookie, $headersSubmit, $fa, Inf::$uagent, d: true);
-            $finalCode = $finalRes['http_code'] ?? 0;
-            $finalBody = $finalRes['body'] ?? '';
-
-            if (in_array($finalCode, [301,302,303,307,308])) {
-                $reqFinal = Net::X($fa, 'GET', null, Inf::$cookie, $headersFaucet, $fa, Inf::$uagent, d: true);
-                if ($reqFinal !== 99 && !empty($reqFinal['body'])) {
-                    $finalBody = $reqFinal['body'];
-                    $finalCode = $reqFinal['http_code'] ?? 200;
-                }
-            }
-
-            if (preg_match('/success|sent to your|claimed successfully/i', $finalBody)) {
-                Logger::M($login);
-                Logger::X('ok', "fct ", false);
-                Logger::G(false, "Claim OK ({$nextCount}/{$this->maxClaimsPerAccount})");
-                $this->saveCookieToJson($login, $cookieFile);
-                return true;
-            } else {
-                Logger::X('err', "[{$login}] Claim với Captcha thất bại. HTTP: {$finalCode}");
+            else {
+                Logger::X('warn', "[{$login}] Verify không rõ trạng thái (HTTP={$httpCode}), thử lại...");
                 _sle(1);
             }
         }
