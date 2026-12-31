@@ -19,12 +19,12 @@ return (new class {
     private string $jsonPath;
     private string $withdrawnPath;
 
+    // === API KEY XEVIL (dùng cho cả ảnh và Turnstile) ===
     private string $xevilKey = 'lE8rBTi0kppZV9cwczKOsu3xxm75ChGX';
-    private string $tertuyulKey = 'a99dd5e22beff844bb9e503e285245b6';
     private string $xevilMethod = 'teaserfast'; 
 
     private array $allowedWithdrawMethods = [1, 3, 4, 5, 6, 7, 8];
-    private int $minWithdraw = 1000;
+    private int $minWithdraw = 4000;
 
     private int $maxWithdrawsPerAccount = 0; 
     private int $maxClaimsPerAccount; 
@@ -66,10 +66,6 @@ return (new class {
                 $this->xevilKey = getenv('KEY');
                 $this->xevilObj = Api::use('xevil', $this->xevilKey);
             }
-            
-            if (getenv('KEY_TERTUYUL')) {
-                $this->tertuyulKey = getenv('KEY_TERTUYUL');
-            }
         } else {
             $this->jsonPath      = __DIR__ . '/mail.json';
             $this->withdrawnPath = __DIR__ . '/withdrawn.json';
@@ -92,7 +88,7 @@ return (new class {
         $b->task2('info', "Số lần rút / TK: {$wdLabel} (Multi-Withdraw)");
         
         $b->task2('info', "Max Claims/Account: {$this->maxClaimsPerAccount}");
-        $b->task2('info', "Speed: Sequential (Tuần tự)");
+        $b->task2('info', "Turnstile Solver: Xevil API");
         $b->task2('info', "Đã rút: {$this->_countDoneAccounts()}/" . count($this->ctx) . " tài khoản (từ withdrawn.json)");
     }
 
@@ -212,26 +208,81 @@ return (new class {
         $this->_persistMailJson();
     }
 
-    // ================= TERTUYUL DIRECT (Turnstile) =================
+    // ================= XEVIL TURNSTILE SOLVER =================
     private function solveTurnstileDirect($sitekey, $pageurl, $action = null, $cdata = null) {
-        $inUrl = 'http://api.tertuyul.my.id/in.php';
+        $proxy = getenv('PROXY') ?: null;
+
+        // 1. Ưu tiên Solve::turnstile / Solve::cloudflare / Solve::cf của framework
+        if (class_exists('Solve')) {
+            foreach (['turnstile', 'cloudflare', 'cf'] as $fn) {
+                if (method_exists('Solve', $fn)) {
+                    try {
+                        $rm = new ReflectionMethod('Solve', $fn);
+                        $numParams = $rm->getNumberOfParameters();
+
+                        if ($numParams >= 5) {
+                            $res = Solve::$fn($this->xevilObj, $sitekey, $pageurl, $action ?? '', $cdata ?? '');
+                        } elseif ($numParams == 4) {
+                            $res = Solve::$fn($this->xevilObj, $sitekey, $pageurl, $action ?? '');
+                        } elseif ($numParams == 3) {
+                            $res = Solve::$fn($this->xevilObj, $sitekey, $pageurl);
+                        } else {
+                            $res = Solve::$fn($sitekey, $pageurl);
+                        }
+
+                        if (is_string($res) && trim($res) !== '' && stripos($res, 'ERROR') === false) {
+                            return $res;
+                        }
+                        if (is_array($res)) {
+                            if (!empty($res['token'])) return $res['token'];
+                            if (!empty($res['request'])) return $res['request'];
+                            if (!empty($res['trouble'])) {
+                                throw new Exception("Xevil/Solve báo lỗi: " . $res['trouble']);
+                            }
+                        }
+                    } catch (Throwable $e) {
+                        // Nếu lỗi do thiếu tham số thì thử hàm tiếp theo, còn lỗi giải thì ném ra
+                        if (stripos($e->getMessage(), 'ArgumentCountError') === false && stripos($e->getMessage(), 'Too few arguments') === false) {
+                            throw new Exception($e->getMessage());
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Thử method trực tiếp trên $this->xevilObj
+        if (is_object($this->xevilObj)) {
+            foreach (['turnstile', 'solveTurnstile', 'cloudflare'] as $m) {
+                if (method_exists($this->xevilObj, $m)) {
+                    $res = $this->xevilObj->$m($sitekey, $pageurl, $action, $cdata);
+                    if (is_string($res) && $res !== '') return $res;
+                    if (is_array($res) && !empty($res['token'])) return $res['token'];
+                }
+            }
+        }
+
+        // 3. Fallback: gọi HTTP API Xevil chuẩn (/in.php & /res.php)
+        $apiBase = 'http://127.0.0.1:80';
+        if (is_object($this->xevilObj)) {
+            if (!empty($this->xevilObj->url))  $apiBase = rtrim($this->xevilObj->url, '/');
+            elseif (!empty($this->xevilObj->host)) $apiBase = 'http://' . rtrim($this->xevilObj->host, '/');
+        } elseif (is_string($this->xevilObj) && filter_var($this->xevilObj, FILTER_VALIDATE_URL)) {
+            $apiBase = rtrim($this->xevilObj, '/');
+        }
+
+        $inUrl = $apiBase . '/in.php';
         $ua = !empty(Inf::$uagent) ? Inf::$uagent : 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Mobile Safari/537.36';
         $post = [
-            'key'       => $this->tertuyulKey,
+            'key'       => $this->xevilKey,
             'method'    => 'turnstile',
             'sitekey'   => $sitekey,
             'pageurl'   => $pageurl,
             'json'      => '1',
-            'userAgent' => $ua
+            'userAgent' => $ua,
         ];
-        if (!empty($action)) {
-            $post['action'] = $action;
-        }
-        if (!empty($cdata)) {
-            $post['cdata'] = $cdata;
-        }
+        if (!empty($action)) $post['action'] = $action;
+        if (!empty($cdata))  $post['cdata']  = $cdata;
 
-        $proxy = getenv('PROXY');
         if (!empty($proxy)) {
             $parts = parse_url($proxy);
             if ($parts && isset($parts['host'], $parts['port'])) {
@@ -256,23 +307,21 @@ return (new class {
 
         $task = json_decode($resp, true);
         if (($task['status'] ?? 0) != 1) {
-            throw new Exception("Lỗi gửi task lên Tertuyul: " . $resp);
+            throw new Exception("Xevil API lỗi gửi task Turnstile: " . $resp);
         }
 
         $taskId = $task['request'];
-        $pollUrl = 'http://api.tertuyul.my.id/res.php';
+        $pollUrl = $apiBase . '/res.php';
         $startTime = time();
-        
+
         while (time() - $startTime < 300) {
-            sleep(5);
-            
+            sleep(3);
             $pollPost = [
-                'key'    => $this->tertuyulKey,
+                'key'    => $this->xevilKey,
                 'action' => 'get',
                 'id'     => $taskId,
                 'json'   => '1'
             ];
-
             $ch = curl_init($pollUrl);
             curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
@@ -282,21 +331,18 @@ return (new class {
                 CURLOPT_SSL_VERIFYPEER => false
             ]);
             $pollResp = curl_exec($ch);
-
             $res = json_decode($pollResp, true);
 
             if (($res['status'] ?? 0) == 1) {
                 return $res['request'];
             }
-            
             if (($res['request'] ?? '') === 'CAPCHA_NOT_READY') {
                 continue;
             }
-            
-            throw new Exception("Tertuyul giải thất bại: " . $pollResp);
+            throw new Exception("Xevil giải Turnstile thất bại: " . $pollResp);
         }
-        
-        throw new Exception("Hết thời gian chờ Tertuyul giải Turnstile");
+
+        throw new Exception("Hết thời gian chờ Xevil giải Turnstile");
     }
     // ======================================================================
 
@@ -500,7 +546,7 @@ return (new class {
                         try {
                             $turnstileToken = $this->solveTurnstileDirect($sitekey, $this->host . '/', $tsAction, $tsCdata);
                         } catch (Exception $e) {
-                            Logger::X('err', "Lỗi giải Turnstile: " . $e->getMessage());
+                            Logger::X('err', "Lỗi giải Turnstile bằng Xevil: " . $e->getMessage());
                             _sle(3);
                             continue;
                         }
