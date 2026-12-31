@@ -24,7 +24,7 @@ return (new class {
     private string $tertuyulKey = 'a99dd5e22beff844bb9e503e285245b6'; // Dùng cho Cloudflare Turnstile
     private string $xevilMethod = 'teaserfast'; 
 
-    private array $allowedWithdrawMethods = [1, 3, 4, 5, 6, 7, 8];
+    private array $allowedWithdrawMethods = [1, 2, 3, 4, 5, 6, 7];
     private int $minWithdraw = 1000; // [UPDATE] Giống a.php
 
     // 0 = Rút không giới hạn số lần
