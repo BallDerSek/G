@@ -100,7 +100,7 @@ return (new class {
     }
 
     private function _init() {
-        $this->maxClaimsPerAccount = rand(400, 460);
+        $this->maxClaimsPerAccount = rand(400, 400);
 
         if (file_exists($this->jsonPath) && empty($this->accounts)) {
             $this->accounts = json_decode(file_get_contents($this->jsonPath), true) ?? [];
