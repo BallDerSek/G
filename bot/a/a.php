@@ -28,7 +28,7 @@ $api = onKeys();
 // ===== CẤU HÌNH AUTO WITHDRAW =====
 $autoWithdraw  = true; // bật/tắt rút tiền tự động
 $withdrawCoins = ['USDT', 'SOL', 'LTC', 'FEY', 'ZEC', 'USDC']; // danh sách coin rút ngẫu nhiên
-$withdrawMin   = 0.01; // số dư tối thiểu để rút ($)
+$withdrawMin   = 0.005; // số dư tối thiểu để rút ($)
 // ===================================
 
 $acc = config::credential([], false, ['login', 'PROXY']);
@@ -137,7 +137,7 @@ while (true) {
 
     if (empty($ytHtml)) {
         logx('err', 'Failed to fetch /youtube');
-        styler("sleeping 30 minutes", fn() => _sle(1800));
+        styler("sleeping 1h30m (90 minutes)", fn() => _sle(5400));
         continue;
     }
 
@@ -318,8 +318,8 @@ while (true) {
         autoWithdraw($host, $withdrawCoins, $withdrawMin, $headersCF, $api, $login);
     }
 
-    // Sleep 30 phút trước khi kiểm tra lại
-    styler("sleeping 30 minutes", fn() => _sle(1800));
+    // Sleep 1h30m trước khi kiểm tra lại
+    styler("sleeping 1h30m (90 minutes)", fn() => _sle(5400));
     _clr();
 }
 
